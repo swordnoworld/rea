@@ -1,3 +1,5 @@
+import type { ClaudeCodeManagedPaths } from "./ClaudeCodeMcpPolicy.js";
+import type { QwenMcpPaths } from "./QwenMcpSettings.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
 import type {
@@ -86,6 +88,10 @@ export interface SetupClient {
     readonly trustOverride?: boolean;
     readonly platform: NodeJS.Platform;
   };
+  /** Claude Code machine-level MCP settings, read only. */
+  readonly claudeCodeManaged?: ClaudeCodeManagedPaths;
+  /** Qwen Code settings scopes and persisted folder trust. */
+  readonly qwenMcpSettings?: QwenMcpPaths;
   /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
@@ -176,6 +182,7 @@ export interface ClientPathContext {
  * to isolate the host's real file.
  */
 export interface ClientSystemPaths {
+  readonly claudeCodeManagedDirectory?: string;
   readonly gooseSystemConfig?: string;
 }
 
@@ -223,6 +230,8 @@ type McpAddExposure = {
   readonly aliases?: readonly string[];
   /** Dialect of the project document when it differs from the user one. */
   readonly projectFormat?: ClientConfigurationFormat;
+  /** Verify the proposed launcher in this client's native project load order. */
+  readonly verifyEffectiveProject?: true;
 } & (
   | {
       /** Project documents in native precedence; absent means global-only. */
@@ -300,6 +309,23 @@ const claudeDesktopLocation = (
   });
 };
 
+const claudeCodeManagedPaths = ({
+  platform,
+  systemPaths,
+}: ClientPathContext): ClaudeCodeManagedPaths => {
+  const directory =
+    systemPaths?.claudeCodeManagedDirectory ??
+    (platform === "win32"
+      ? "C:\\Program Files\\ClaudeCode"
+      : platform === "darwin"
+        ? "/Library/Application Support/ClaudeCode"
+        : "/etc/claude-code");
+  return {
+    mcp: appendCallerPath(directory, "managed-mcp.json", platform),
+    settings: appendCallerPath(directory, "managed-settings.json", platform),
+  };
+};
+
 const claudeCodeConfigDirectory = ({ home, env }: ClientPathContext): string =>
   env.CLAUDE_CONFIG_DIR || home;
 
@@ -365,6 +391,39 @@ const qwenCodeDirectory = ({ home, env }: ClientPathContext): string => {
           )
         : override;
   return isAbsolute(expanded) ? expanded : resolve(expanded);
+};
+
+const qwenMcpPaths = (
+  context: ClientPathContext,
+  user: string,
+): QwenMcpPaths => {
+  const { home, platform, env } = context;
+  const directory =
+    platform === "win32"
+      ? "C:\\ProgramData\\qwen-code"
+      : platform === "darwin"
+        ? "/Library/Application Support/QwenCode"
+        : "/etc/qwen-code";
+  const system =
+    env.QWEN_CODE_SYSTEM_SETTINGS_PATH ||
+    appendCallerPath(directory, "settings.json", platform);
+  const path = platform === "win32" ? win32 : posix;
+  return {
+    home,
+    user,
+    defaults:
+      env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ||
+      path.join(path.dirname(system), "system-defaults.json"),
+    system,
+    trust:
+      env.QWEN_CODE_TRUSTED_FOLDERS_PATH ||
+      appendCallerPath(
+        qwenCodeDirectory(context),
+        "trustedFolders.json",
+        platform,
+      ),
+    platform,
+  };
 };
 
 const grokDirectory = ({ home, env }: ClientPathContext): string =>
@@ -666,6 +725,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "opencode",
     mcpAdd: {
+      verifyEffectiveProject: true,
       projectPaths: [
         "opencode.jsonc",
         "opencode.json",
@@ -686,7 +746,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "antigravity",
-    mcpAdd: {},
+    mcpAdd: {
+      projectPaths: [".agents/mcp_config.json"],
+      verifyEffectiveProject: true,
+    },
     registrationConnection: {
       kind: "flat",
       fields: ["serverUrl", "url"],
@@ -1373,6 +1436,12 @@ export const supportedClients = (
         ...(userOverridePaths.length === 0
           ? {}
           : { openCodeUserOverridePaths: userOverridePaths }),
+        ...(definition.name === "claude_code"
+          ? { claudeCodeManaged: claudeCodeManagedPaths(context) }
+          : {}),
+        ...(definition.name === "qwen_code"
+          ? { qwenMcpSettings: qwenMcpPaths(context, configPath) }
+          : {}),
         ...(definition.geminiSettings === undefined
           ? {}
           : { geminiSettings: definition.geminiSettings(context) }),
