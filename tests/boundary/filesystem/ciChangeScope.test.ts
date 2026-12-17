@@ -293,6 +293,39 @@ const classifyPaths = (
   full?: boolean,
 ) => classifyCommit(paths, event, full);
 
+it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
+  const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
+  const sourceTest = "src/domain/elfFormat.test.ts";
+  expect(await classifyPaths([testPath, sourceTest])).toMatchObject({
+    tier: "fast",
+    code: true,
+    advertisedSchemaChecks: false,
+  });
+
+  for (const input of [
+    "src/domain/elfFormat.spec.ts",
+    "src/contracts/toolContracts.ts",
+    "scripts/verify-advertised-schemas.mjs",
+    "scripts/verify/advertised-schemas/requirements.txt",
+    "package-lock.json",
+    ".github/workflows/ci.yml",
+  ]) {
+    expect(await classifyPaths([testPath, input]), input).toMatchObject({
+      code: true,
+      advertisedSchemaChecks: true,
+    });
+  }
+
+  expect(await classifyPaths([testPath], "pull_request", true)).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+  expect(await classifyPaths([testPath], "schedule")).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+});
+
 const classifyPackage = (before: string, after: string) =>
   classifyCommit(["package.json"], "pull_request", false, { before, after });
 
@@ -1161,7 +1194,7 @@ it.each(["", "not-a-commit"])(
       package: false,
       evm: false,
       browser: false,
-      reasons: expect.arrayContaining([expect.stringContaining("baseline")]),
+      reasons: ["No valid successful baseline ancestor"],
     });
     const { CI_FLAGS } = await loadScopes();
     for (const flag of CI_FLAGS)
@@ -1657,6 +1690,19 @@ it.each([
     "src/domain/windowsNativeArtifact.ts",
     ".github/actions/windows-cross-compiler/action.yml",
   ),
+  ...scopeCases(
+    {
+      code: true,
+      runtime: false,
+      workflows: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      evm: false,
+    },
+    ".github/actions/prepare-google-chrome/action.yml",
+    ".github/actions/prepare-google-chrome/action.yaml",
+  ),
   [
     ".github/actions/ubuntu-archive/action.yml",
     { code: true, runtime: true, package: true, binary_layout: true },
@@ -1669,6 +1715,9 @@ it.each([
       package: true,
       binary_layout: true,
       signal_recording: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
       workflows: true,
     },
   ],
@@ -1679,6 +1728,9 @@ it.each([
       package: true,
       binary_layout: true,
       signal_recording: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
       packet_capture: true,
       recorded_crash: false,
       workflows: true,
