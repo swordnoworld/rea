@@ -698,6 +698,7 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   const root = await createTestTempDirectory("rea-ci-report-mixed-windows-");
   const portable = "tests/portable.test.ts";
   const windows = "tests/windows.test.ts";
+  const windowsConditional = "tests/windows-conditional.test.ts";
   const windowsTable = "tests/windows-table.test.ts";
   const macos = "tests/macos.test.ts";
   const optional = "tests/optional.test.ts";
@@ -712,6 +713,10 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
     [
       windowsTable,
       'const empty = [] as const; const windows = ["windows"] as const; const rows = process.platform === "win32" ? windows : empty; it.for(rows)("%s", () => {});',
+    ],
+    [
+      windowsConditional,
+      'it.skipIf(process.platform === "win32" ? process.arch !== "x64" : true)("Windows", () => {});',
     ],
     [macos, 'it.runIf(process.platform === "darwin")("Mac only", () => {});'],
     [
@@ -752,6 +757,7 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   const selection = await plan([
     portable,
     windows,
+    windowsConditional,
     windowsTable,
     ...optionalFiles,
   ]);
@@ -763,6 +769,7 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   await inspect(selection, { windows: "true" });
   expect(JSON.parse(await readFile(output, "utf8"))).toEqual([
     windows,
+    windowsConditional,
     windowsTable,
   ]);
   await inspect(await plan([portable, ...optionalFiles]));
@@ -778,7 +785,23 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
   const consequent = "tests/windows-consequent.test.ts";
   const alternate = "tests/windows-alternate.test.ts";
   const shortCircuit = "tests/windows-short-circuit.test.ts";
-  const windowsFiles = [windows, consequent, alternate, shortCircuit];
+  const windowsEach = "tests/windows-each.test.ts";
+  const windowsFor = "tests/windows-for.test.ts";
+  const windowsNamed = "tests/windows-named-table.test.ts";
+  const optionalTables = [
+    "tests/windows-empty-table.test.ts",
+    "tests/windows-unknown-table.test.ts",
+    "tests/windows-emptied-table.test.ts",
+  ] as const;
+  const windowsFiles = [
+    windows,
+    consequent,
+    alternate,
+    shortCircuit,
+    windowsEach,
+    windowsFor,
+    windowsNamed,
+  ];
   const optional = "tests/optional-suite.test.ts";
   const conditional = "tests/conditional-registration.test.ts";
   const disabled = "tests/disabled-by-option.test.ts";
@@ -808,6 +831,30 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
     await writeFile(
       join(root, file),
       'describe("Windows", () => { ' + registration + " });",
+    );
+  for (const [file, suite] of [
+    [windowsEach, 'describe.each(["attached", "headless"] as const)'],
+    [
+      windowsFor,
+      'suite.for((process.platform === "win32" ? ["attached"] : ["portable"]) as readonly string[])',
+    ],
+    [
+      optionalTables[0],
+      'describe.each(process.platform === "win32" ? [] : ["optional"])',
+    ],
+    [optionalTables[1], 'suite.for(process.env.OPTIONAL ? ["attached"] : [])'],
+    [
+      windowsNamed,
+      'const cases = ["attached"] as const; const alias = cases; describe.each(alias)',
+    ],
+    [
+      optionalTables[2],
+      'const cases = ["attached"]; cases.length = 0; describe.each(cases)',
+    ],
+  ] as const)
+    await writeFile(
+      join(root, file),
+      suite + '("Windows %s", () => { ' + windowsTest + " });",
     );
   await writeFile(
     join(root, optional),
@@ -841,7 +888,15 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
     version: 3,
     mode: "selected",
     reason: "Affected tests: 1 changed",
-    files: [portable, ...windowsFiles, optional, conditional, disabled, todo],
+    files: [
+      portable,
+      ...windowsFiles,
+      optional,
+      conditional,
+      disabled,
+      todo,
+      ...optionalTables,
+    ],
     shards: 1,
   });
   await writeTimingReport(root, {
@@ -858,6 +913,11 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
       { name: conditional, durationMs: 1, state: "skipped" },
       { name: disabled, durationMs: 1, state: "skipped" },
       { name: todo, durationMs: 1, state: "skipped" },
+      ...optionalTables.map((name) => ({
+        name,
+        durationMs: 1,
+        state: "skipped" as const,
+      })),
     ],
   });
   const inspect = await inventoryReport(root);
